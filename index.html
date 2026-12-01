@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shohan AI Background Remover</title>
+  <style>
+    body { background: #12151c; color: #fff; font-family: sans-serif; text-align: center; padding: 20px; }
+    .box { border: 1px solid #00e5ff44; border-radius: 12px; padding: 16px; max-width: 400px; margin: auto; }
+    img { max-width: 100%; margin-top: 12px; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h3>✂️ Shohan AI BG Remover</h3>
+    <p id="status">AI ইঞ্জিন লোড হচ্ছে...</p>
+    <input type="file" id="testInput" accept="image/*" />
+    <br/>
+    <img id="preview" alt="" />
+  </div>
+
+  <script type="module">
+    import { removeBackground } from "https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm";
+
+    const statusEl = document.getElementById("status");
+    const previewEl = document.getElementById("preview");
+    let lastUpdate = 0;
+
+    function reportStatus(msg) {
+      statusEl.textContent = msg;
+      if (window.AndroidBridge && window.AndroidBridge.onStatus) {
+        window.AndroidBridge.onStatus(msg);
+      }
+    }
+
+    async function runRemoval(blobInput) {
+      try {
+        reportStatus("🤖 AI মডেল প্রস্তুত হচ্ছে...");
+        const config = {
+          model: "isnet_quint8", // হালকা (~40MB) ও মোবাইল-ফ্রেন্ডলি মডেল
+          output: { format: "image/png" },
+          progress: (key, current, total) => {
+            const now = Date.now();
+            if (now - lastUpdate < 400) return;
+            lastUpdate = now;
+            if (total > 0) {
+              const pct = Math.min(100, Math.round((current / total) * 100));
+              if (key.indexOf("fetch") !== -1) {
+                reportStatus("📥 AI মডেল ডাউনলোড হচ্ছে: " + pct + "%");
+              } else {
+                reportStatus("⚡ ব্যাকগ্রাউন্ড রিমুভ হচ্ছে: " + pct + "%");
+              }
+            }
+          }
+        };
+
+        const resultBlob = await removeBackground(blobInput, config);
+        reportStatus("📦 ছবি কনভার্ট হচ্ছে...");
+
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          previewEl.src = reader.result;
+          reportStatus("✅ সম্পন্ন হয়েছে!");
+          if (window.AndroidBridge && window.AndroidBridge.onResultBase64) {
+            window.AndroidBridge.onResultBase64(reader.result);
+          }
+        };
+        reader.onerror = () => {
+          if (window.AndroidBridge) window.AndroidBridge.onError("Result Read Error");
+        };
+        reader.readAsDataURL(resultBlob);
+      } catch (err) {
+        const msg = err && err.message ? err.message : String(err);
+        statusEl.textContent = "Error: " + msg;
+        if (window.AndroidBridge && window.AndroidBridge.onError) {
+          window.AndroidBridge.onError("AI Error: " + msg);
+        }
+      }
+    }
+
+    // Android অ্যাপ থেকে সরাসরি এই ফাংশনটি কল হবে
+    window.processShohanImage = function(base64Str) {
+      try {
+        const byteChars = atob(base64Str);
+        const byteNums = new Array(byteChars.length);
+        for (let i = 0; i < byteChars.length; i++) {
+          byteNums[i] = byteChars.charCodeAt(i);
+        }
+        const inputBlob = new Blob([new Uint8Array(byteNums)], { type: "image/png" });
+        runRemoval(inputBlob);
+      } catch (e) {
+        if (window.AndroidBridge) window.AndroidBridge.onError("Input Decode Error: " + e.message);
+      }
+    };
+
+    // ব্রাউজারে ম্যানুয়ালি টেস্ট করার জন্য
+    document.getElementById("testInput").addEventListener("change", (e) => {
+      if (e.target.files && e.target.files[0]) {
+        runRemoval(e.target.files[0]);
+      }
+    });
+
+    // মডিউল লোড শেষ হলে Android-কে সিগন্যাল দেবে
+    statusEl.textContent = "✅ AI ইঞ্জিন রেডি!";
+    if (window.AndroidBridge && window.AndroidBridge.onPageReady) {
+      window.AndroidBridge.onPageReady();
+    }
+  </script>
+</body>
+</html>
